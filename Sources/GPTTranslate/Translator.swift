@@ -36,16 +36,18 @@ enum Translator {
     <t lang="code of the second target">translation</t>
     """
 
-    /// The system prompt for an image request. GPT models skip a transcript that only the user message asks for
-    /// (measured: 2 of 52 replies), since the output format above says three elements and nothing else.
-    /// `part` 0 or 1 asks for only that target, for the two parallel requests; nil asks for both.
+    /// An image goes out in three requests at once, so the panes fill together: with no `part`, one writes out the
+    /// image's text for the source pane; with `part` 0 or 1, each of the other two translates straight from the image
+    /// into that target. (Measured on 26 images: as accurate as writing the text out first, and the translations of a
+    /// text-heavy image start 1.6 s sooner.) Each request's job is stated in the system prompt as well, since GPT
+    /// models follow the system prompt's output format over a narrower one in the user message.
     static func imageSystemPrompt(part: Int?) -> String {
-        let transcribe = "Begin your reply with <source></source> holding all of the image's text written out exactly as it appears, in natural reading order: keep line breaks, and do not translate or correct anything. Then write "
+        let head = systemPrompt + "\n\nThis request: the text to translate is in the attached image. "
         guard let part else {
-            return systemPrompt + "\n\nThis request: the text to translate is in the attached image. " + transcribe + "the three elements."
+            return head + "It is one of three requests run in parallel: this one only writes out the image's text, and the other two translate it. Begin your reply with <source></source> holding all of the image's text written out exactly as it appears, in natural reading order: keep line breaks, and do not translate or correct anything. Then write <src> only. Do not write any <t> element."
         }
         let which = part == 0 ? "first" : "second"
-        return systemPrompt + "\n\nThis request: the text to translate is in the attached image. It is one of two requests run in parallel, one per target language. " + transcribe + "<src> and only the \(which) <t> element: the translation into the \(which) target language. Do not write the other <t> element."
+        return head + "It is one of two requests run in parallel, one per target language. Translate all of the image's text. Do not write it out first. Reply with <src> and only the \(which) <t> element: the translation into the \(which) target language. Do not write the other <t> element."
     }
 
     /// The system prompt for one request. GPT models follow the system prompt's output format over a narrower one in
@@ -59,20 +61,19 @@ enum Translator {
         return systemPrompt + "\n\nThis request is one of two run in parallel, one per target language. Reply with <src> and only the \(which) <t> element: the translation into the \(which) target language. Do not write the other <t> element."
     }
 
-    /// Sent with an image: the model writes out its text first, which fills the source pane as it arrives, then
-    /// translates it. (Measured on real photos: writing the text out first misreads less than translating directly.)
-    static func imageInstruction(part: Int?) -> String {
-        let reply: String
-        switch part {
-        case 0: reply = "reply with <src> and only the first <t> element (the first target language). Omit the second."
-        case 1: reply = "reply with <src> and only the second <t> element (the second target language). Omit the first."
-        default: reply = "reply with the three elements as usual."
-        }
-        return """
-        The text to translate is in the image above. First write out all of its text exactly as it appears, in \
-        natural reading order, inside <source></source>: keep line breaks, and do not translate or correct anything. \
-        Then \(reply)
-        """
+    /// Sent with an image to the request that writes out its text for the source pane.
+    static let imageTranscriptInstruction = """
+    Write out all of the text in the image above exactly as it appears, in natural reading order, inside \
+    <source></source>: keep line breaks, and do not translate or correct anything. Then reply with <src> only. \
+    Omit both <t> elements.
+    """
+
+    /// Sent with an image to the request that translates it into target `part` (0 or 1).
+    static func imageInstruction(part: Int) -> String {
+        let which = part == 0
+            ? "only the first <t> element (the first target language). Omit the second."
+            : "only the second <t> element (the second target language). Omit the first."
+        return "The text to translate is in the image above. Translate all of its text. Reply with <src> and \(which)"
     }
 
     /// The text read from an image so far, from a possibly incomplete reply.

@@ -156,8 +156,6 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
     private var imagePayload: (data: Data, mediaType: String)?
     /// Set while the model is writing out the image's text, which goes into the source pane as it arrives.
     private var readingImage = false
-    /// Both image requests write out the text; the pane whose request starts it first shows its version.
-    private var transcriptPart: Int?
     /// The image shown in the source pane is at most this tall.
     static let imageMaxHeight: CGFloat = 220
     private var targetTexts = ["", ""]
@@ -209,6 +207,7 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
     }
 
     var debugSourceLength: Int { sourceText.count }
+    var debugTargetLengths: [Int] { targetTexts.map(\.count) }
 
     /// Debug: pastes from `pasteboard` into the source pane, the same path as ⌘V.
     func debugPasteImage(from pasteboard: NSPasteboard) {
@@ -346,7 +345,6 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
 
     private func cancelWork() {
         readingImage = false
-        transcriptPart = nil
         truncated = [false, false]
         generation += 1
         task?.cancel()
@@ -458,10 +456,9 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         cancelWork()
     }
 
-    /// Two requests at once, one per pane, each writing out the image's text and then its translation. Unlike short
-    /// text, images gain from this: one request makes the second translation wait for the text and the first
-    /// translation (measured on 26 images: both translations 1.5 s instead of 2.2 s, 3.3 s instead of 5.9 s on long
-    /// texts).
+    /// Three requests at once: one writes out the image's text for the source pane, and one per translation pane
+    /// translates straight from the image, so the translations don't wait for the text (measured on 26 images: all
+    /// three panes showing text at 1.7 s instead of 2.2 s, 2.8 s instead of 4.3 s on text-heavy images, same accuracy).
     private func translateImage(_ payload: (data: Data, mediaType: String)) {
         errorMessage = nil
         errorNeedsSettings = false
@@ -490,14 +487,15 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         task = Task { [weak self] in
             guard let self else { return }
             do {
+                async let transcript = self.readImage(payload, part: nil, key: key, model: model, gen: gen)
                 async let first = self.readImage(payload, part: 0, key: key, model: model, gen: gen)
                 async let second = self.readImage(payload, part: 1, key: key, model: model, gen: gen)
-                var results = try await [first, second]
+                var results = try await [first, second, transcript]
                 guard gen == self.generation else { return }
                 self.readingImage = false
 
-                // As with long text, the two requests route on their own; redo a pane that picked the wrong language,
-                // from the text that has now been read.
+                // As with long text, the two translations route on their own; redo a pane that picked the wrong
+                // language, from the text that has now been read.
                 if let source = self.sourceLang {
                     let expected = Translator.targets(forSource: source)
                     for part in 0..<2 where Translator.baseLanguage(self.targetLangs[part]) != expected[part] {
@@ -522,17 +520,20 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         }
     }
 
-    /// One of the two image requests: the image's text, then the translation for `part`'s pane.
-    private func readImage(_ payload: (data: Data, mediaType: String), part: Int, key: String, model: String,
+    /// One of the three image requests: the translation for `part`'s pane, or with no part the image's text.
+    private func readImage(_ payload: (data: Data, mediaType: String), part: Int?, key: String, model: String,
                            gen: Int) async throws -> StreamResult {
+        let instruction = part.map(Translator.imageInstruction) ?? Translator.imageTranscriptInstruction
         let (body, betas) = Models.requestBody(model: model, system: Translator.imageSystemPrompt(part: part),
-                                               input: Models.imageInput(payload, text: Translator.imageInstruction(part: part)),
-                                               maxTokens: 16_000)
-        let result = try await stream(body: body, betas: betas, key: key, model: model, gen: gen, parts: [part])
+                                               input: Models.imageInput(payload, text: instruction), maxTokens: 16_000)
+        let parts = part.map { [$0] } ?? []
+        let result = try await stream(body: body, betas: betas, key: key, model: model, gen: gen, parts: parts)
         if gen == generation {
-            applyStream(result.text, parts: [part])
-            streaming[part] = false
-            if result.stopReason == "max_tokens" { truncated[part] = true }
+            applyStream(result.text, parts: parts)
+            if let part {
+                streaming[part] = false
+                if result.stopReason == "max_tokens" { truncated[part] = true }
+            }
         }
         return result
     }
@@ -592,15 +593,14 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         }
     }
 
-    /// Shows the reply's targets, in order, in the given panes (both panes, or the one a parallel request owns).
+    /// Shows the reply's targets, in order, in the given panes (both panes, or the one a parallel request owns; none
+    /// for the request that reads an image's text).
     private func applyStream(_ raw: String, parts: [Int]) {
         let output = Translator.parse(raw)
-        if readingImage, let part = parts.first, let transcript = Translator.transcript(raw), !transcript.isEmpty {
-            if transcriptPart == nil { transcriptPart = part }
-            if transcriptPart == part, transcript != sourceText {
-                sourceText = transcript
-                applyText(0)
-            }
+        // The image request that fills no pane is the one writing out the image's text.
+        if readingImage, parts.isEmpty, let transcript = Translator.transcript(raw), !transcript.isEmpty, transcript != sourceText {
+            sourceText = transcript
+            applyText(0)
         }
         if sourceLang == nil, let source = output.source { sourceLang = source }
         var targets = output.targets

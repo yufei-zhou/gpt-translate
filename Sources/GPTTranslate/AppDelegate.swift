@@ -139,13 +139,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 let start = Date()
                 var firstSource: Double?
+                var firstTarget: [Double?] = [nil, nil]
                 func poll() {
                     if firstSource == nil, model.debugSourceLength > 0 { firstSource = Date().timeIntervalSince(start) }
+                    for (pane, length) in model.debugTargetLengths.enumerated() where firstTarget[pane] == nil && length > 0 {
+                        firstTarget[pane] = Date().timeIntervalSince(start)
+                    }
                     if model.isTranslating && Date().timeIntervalSince(start) < 60 {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { poll() }
                         return
                     }
-                    let line = String(format: "source after %.2fs, done after %.2fs\n", firstSource ?? -1, Date().timeIntervalSince(start))
+                    let line = String(format: "source after %.2fs, translations after %.2fs and %.2fs, done after %.2fs\n",
+                                      firstSource ?? -1, firstTarget[0] ?? -1, firstTarget[1] ?? -1, Date().timeIntervalSince(start))
                     try? (line + model.debugImageState())
                         .write(to: AppPaths.support.appendingPathComponent("debug/image.txt"), atomically: true, encoding: .utf8)
                 }
