@@ -317,7 +317,7 @@ private struct SourcePane: View {
             PaneTextRepresentable(model: model, pane: 0)
             HStack {
                 Spacer()
-                SendButton(busy: model.isTranslating) {
+                SendButton(busy: model.isTranslating, price: model.priceToConfirm) {
                     model.isTranslating ? model.cancel() : model.translate()
                 }
             }
@@ -362,8 +362,6 @@ private struct TargetPane: View {
                         Notice(message: error, actionTitle: model.errorNeedsSettings ? "打开设置" : nil) {
                             AppDelegate.shared.showSettings()
                         }
-                    } else if index == 0, let confirmation = model.confirmation {
-                        Notice(message: confirmation, actionTitle: "翻译") { model.translate() }
                     }
                 }
                 .padding(.bottom, 8)
@@ -373,7 +371,7 @@ private struct TargetPane: View {
     }
 }
 
-/// A short message over the first translation pane (an error, or a request to confirm), with an optional action.
+/// An error over the first translation pane, with an optional action.
 private struct Notice: View {
     let message: String
     let actionTitle: String?
@@ -421,18 +419,30 @@ private struct IconButton: View {
     }
 }
 
-/// Claude-style send button: terracotta rounded square with an up arrow, a stop square while busy.
+/// Claude-style send button: terracotta rounded square with an up arrow, a stop square while busy. When the text
+/// costs enough to ask first, it widens to show the price; pressing it (or Return) goes ahead.
 private struct SendButton: View {
     let busy: Bool
+    let price: String?
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: busy ? "stop.fill" : "arrow.up")
-                .font(.system(size: busy ? 10 : 13, weight: .bold))
+            // The offset and uneven padding centre what is visible: the arrow sits slightly low in its frame, and
+            // carries more blank space at its side than the price does.
+            HStack(spacing: 4) {
+                if let price, !busy {
+                    Text(price).font(.system(size: 13, weight: .semibold))
+                }
+                Image(systemName: busy ? "stop.fill" : "arrow.up")
+                    .font(.system(size: busy ? 10 : 13, weight: .bold))
+                    .offset(y: busy ? 0 : -0.5)
+            }
                 .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
+                .padding(.leading, price != nil && !busy ? 10.1 : 0)
+                .padding(.trailing, price != nil && !busy ? 8.9 : 0)
+                .frame(minWidth: 30, minHeight: 30, maxHeight: 30)
                 .background(RoundedRectangle(cornerRadius: 8)
                     .fill(Color(nsColor: hover ? Theme.accentPressed : Theme.accent)))
         }

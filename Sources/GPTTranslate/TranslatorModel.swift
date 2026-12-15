@@ -140,8 +140,9 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
     @Published var streaming = [false, false]
     /// Panes whose translation stopped at the output ceiling.
     @Published var truncated = [false, false]
-    /// Shown instead of translating when the text is long enough to cost noticeably more than usual.
-    @Published var confirmation: String?
+    /// Estimated price, shown in the send button instead of translating when the text is long enough to cost
+    /// noticeably more than usual.
+    @Published var priceToConfirm: String?
     /// Heights the two translation panes need; the right column is split in this ratio so neither is cut off.
     @Published var paneHeights: [CGFloat] = [1, 1]
     @Published var isTranslating = false
@@ -187,6 +188,7 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         textView.pane = pane
         textView.onHover = { [weak self] pane, index in self?.hoverChanged(pane: pane, index: index) }
         scrollSync.add(textView)
+        scrollSync.isStreaming = { [weak self] in self?.isTranslating ?? false }
         if pane == 0 {
             // Images also arrive as drags (files, or images from other apps).
             textView.registerForDraggedTypes([.fileURL, .png, .tiff])
@@ -242,13 +244,17 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         let attributes = Theme.textAttributes(color: color)
         applyingProgrammatically = true
         defer { applyingProgrammatically = false }
-        tv.typingAttributes = Theme.textAttributes()
-        tv.font = attributes[.font] as? NSFont
+        let shown = tv.string as NSString, new = text as NSString
+        let appending = !force && pane > 0 && shown.length > 0 && new.hasPrefix(shown as String)
+        // Setting the font lays the whole text out again, which a long translation can't afford on every update.
+        if !appending {
+            tv.typingAttributes = Theme.textAttributes()
+            tv.font = attributes[.font] as? NSFont
+        }
         if force || tv.string != text {
-            if !force, pane > 0, !tv.string.isEmpty, text.hasPrefix(tv.string) {
+            if appending {
                 // Streaming: append only the new tail so the view doesn't flicker or jump.
-                let tail = String(text.dropFirst(tv.string.count))
-                storage.append(NSAttributedString(string: tail, attributes: attributes))
+                storage.append(NSAttributedString(string: new.substring(from: shown.length), attributes: attributes))
             } else {
                 let selected = tv.selectedRange()
                 storage.setAttributedString(NSAttributedString(string: text, attributes: attributes))
@@ -294,7 +300,7 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
     func load(text: String) {
         cancelWork()
         pendingConfirmation = nil
-        confirmation = nil
+        priceToConfirm = nil
         setImage(nil)
         sourceText = text
         targetTexts = ["", ""]
@@ -311,7 +317,7 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
     func load(entry: HistoryEntry) {
         cancelWork()
         pendingConfirmation = nil
-        confirmation = nil
+        priceToConfirm = nil
         self.entry = entry
         setImage(nil)
         sourceText = entry.source
@@ -385,11 +391,11 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         let cost = Translator.estimatedCost(text, model: model)
         if cost >= Self.confirmAbove, pendingConfirmation != text {
             pendingConfirmation = text
-            confirmation = String(format: "原文约 %@ 字，预计花费约 $%.2f。", text.count.formatted(.number.locale(Locale(identifier: "en_US"))), cost)
+            priceToConfirm = String(format: "$%.2f", cost)
             return
         }
         pendingConfirmation = nil
-        confirmation = nil
+        priceToConfirm = nil
         guard let key = Keychain.apiKey, !key.isEmpty else {
             show(error: "还没有设置 OpenAI API Key。", needsSettings: true)
             return
@@ -700,25 +706,38 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
     private func hoverChanged(pane: Int, index: Int?) {
         let new = index.map { (pane, $0) }
         if new?.0 == hover?.pane && new?.1 == hover?.index { return }
+        let before = highlightedGroups()
         hover = new
-        if selection == nil { updateHighlights() }
+        // Redrawn only when the pointer reaches another passage, not on every character it crosses.
+        if selection == nil, highlightedGroups() != before { updateHighlights() }
+    }
+
+    private func highlightedGroups() -> [Int] {
+        if let selection {
+            return alignRanges.indices.filter { g in
+                alignRanges[g][selection.pane].map { NSIntersectionRange($0, selection.range).length > 0 } ?? false
+            }
+        }
+        guard let hover else { return [] }
+        return alignRanges.indices.filter { g in
+            alignRanges[g][hover.pane].map { NSLocationInRange(hover.index, $0) } ?? false
+        }
     }
 
     private func updateHighlights(scroll: Bool = false) {
-        var groups: [Int] = []
-        if let selection {
-            groups = alignRanges.indices.filter { g in
-                alignRanges[g][selection.pane].map { NSIntersectionRange($0, selection.range).length > 0 } ?? false
-            }
-        } else if let hover {
-            groups = alignRanges.indices.filter { g in
-                alignRanges[g][hover.pane].map { NSLocationInRange(hover.index, $0) } ?? false
-            }
-        }
+        let groups = highlightedGroups()
         for (pane, tv) in views {
             guard let layoutManager = tv.layoutManager else { continue }
             let length = (tv.string as NSString).length
-            layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+            // Only where there is a highlight: clearing the whole text would redraw all of it.
+            var index = 0
+            while index < length {
+                var range = NSRange()
+                let highlighted = layoutManager.temporaryAttribute(.backgroundColor, atCharacterIndex: index, longestEffectiveRange: &range,
+                                                                   in: NSRange(location: 0, length: length)) != nil
+                if highlighted { layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range) }
+                index = max(NSMaxRange(range), index + 1)
+            }
             var first: NSRange?
             for g in groups {
                 guard let range = alignRanges[g][pane], NSMaxRange(range) <= length else { continue }
@@ -767,7 +786,7 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
             "target1[\(targetLangs[0])]: \(targetTexts[0])",
             "target2[\(targetLangs[1])]: \(targetTexts[1])",
             "translating: \(isTranslating) stale: \(stale) error: \(errorMessage ?? "-")",
-            "confirmation: \(confirmation ?? "-") truncated: \(truncated)",
+            "price to confirm: \(priceToConfirm ?? "-") truncated: \(truncated)",
             "usage: \(String(format: "$%.5f", UsageTracker.shared.appSpend)) requests: \(UsageTracker.shared.requests)",
             "alignment groups: \(alignRanges.count)",
         ]
@@ -805,7 +824,7 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
         guard let tv = notification.object as? PaneTextView, tv.pane == 0 else { return }
         sourceText = tv.string
         pendingConfirmation = nil
-        confirmation = nil
+        priceToConfirm = nil
         defer { onContentChange?(false) }
         if sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // Cleared source: nothing left to show a translation for.
