@@ -5,7 +5,6 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
-    @ObservedObject private var usage = UsageTracker.shared
     @State private var keyInput = ""
     @State private var hasKey = Keychain.hasKey
     @State private var keyState: KeyState = .idle
@@ -43,38 +42,8 @@ struct SettingsView: View {
                     ForEach(Models.translation) { Text($0.name).tag($0.id) }
                 }
                 Toggle("对照高亮", isOn: $settings.alignment)
-                Toggle("衬线字体", isOn: $settings.serif)
-                    .onChange(of: settings.serif) { AppDelegate.shared.panelController.model.restyle() }
                 Stepper("字号  \(Int(settings.fontSize))", value: $settings.fontSize, in: 12...22)
                     .onChange(of: settings.fontSize) { AppDelegate.shared.panelController.model.restyle() }
-            }
-
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("本期")
-                        Spacer()
-                        Text(String(format: "$%.2f", usage.total))
-                            .font(.system(size: 20, weight: .semibold, design: .serif))
-                        // The budget is edited in place, like the figures below; the thresholds follow it.
-                        HStack(spacing: -2) {
-                            Text("/ $").foregroundStyle(Color.claudeText)
-                            DecimalField(value: $settings.budget, alignment: .leading, minimum: 1)
-                        }
-                    }
-                    ProgressView(value: min(usage.total, settings.budget), total: max(settings.budget, 0.01))
-                        .tint(usage.total >= settings.warnAt ? .red : Color.claudeAccent)
-                    // Usage is budget minus balance, so a balance above the budget leaves nothing to measure.
-                    if let balance = usage.estimatedBalance, balance > settings.budget + 0.005 {
-                        Text("账户余额高于月预算，无法计算用量，请调整其中一个。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.red)
-                    }
-                }
-                LabeledContent("账户余额") { BalanceField(usage: usage) }
-                Stepper("续期日  每月 \(settings.renewalDay) 日", value: $settings.renewalDay, in: 1...31)
-                percentField("提醒", value: $settings.warnPercent)
-                percentField("停用", value: $settings.stopPercent)
             }
 
             Section {
@@ -104,7 +73,6 @@ struct SettingsView: View {
         .tint(Color.claudeAccent)
         .onReceive(refresh) { _ in
             hasPermission = HotkeyMonitor.hasPermission
-            usage.rollCycleIfNeeded()
             if hasPermission && !AppDelegate.shared.hotkey.isRunning { _ = AppDelegate.shared.hotkey.start() }
             launchAtLogin = SMAppService.mainApp.status == .enabled
         }
@@ -116,15 +84,6 @@ struct SettingsView: View {
         case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
         case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
         case .idle: EmptyView()
-        }
-    }
-
-    private func percentField(_ title: String, value: Binding<Double>) -> some View {
-        LabeledContent(title) {
-            HStack(spacing: 1) {
-                DecimalField(value: value, alignment: .trailing)
-                Text("%").foregroundStyle(Color.claudeText)
-            }
         }
     }
 
@@ -168,71 +127,6 @@ struct SettingsView: View {
         }
     }
 
-}
-
-/// Number field that takes "." or "," as the decimal mark, since the system region may use a comma.
-private struct DecimalField: View {
-    @Binding var value: Double
-    var alignment: TextAlignment
-    var minimum: Double = 0
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        TextField("", text: $text)
-            .labelsHidden()
-            .fixedSize()
-            .multilineTextAlignment(alignment)
-            .focused($focused)
-            .onAppear { text = Self.format(value) }
-            .onSubmit { commit() }
-            .onChange(of: focused) { if !focused { commit() } }
-            .onChange(of: value) { if !focused { text = Self.format(value) } }
-    }
-
-    private func commit() {
-        if let parsed = Self.parse(text), parsed >= minimum { value = parsed }
-        text = Self.format(value)
-    }
-
-    static func parse(_ text: String) -> Double? {
-        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
-    }
-
-    static func format(_ value: Double) -> String {
-        value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
-    }
-}
-
-/// The account balance, edited in place: shows the live estimate, and typing the figure from the Console recalibrates it.
-private struct BalanceField: View {
-    @ObservedObject var usage: UsageTracker
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    private var shown: String { usage.estimatedBalance.map { String(format: "%.2f", $0) } ?? "" }
-
-    var body: some View {
-        // Negative spacing cancels the text field's built-in inset so "$" sits against the number.
-        HStack(spacing: -3) {
-            Text(usage.estimatedBalance == nil ? "$" : "约 $").foregroundStyle(Color.claudeText)
-            TextField("", text: $text, prompt: Text("—"))
-                .labelsHidden()
-                .fixedSize()
-                .multilineTextAlignment(.trailing)
-                .focused($focused)
-                .onAppear { text = shown }
-                .onSubmit { commit() }
-                .onChange(of: focused) { if !focused { commit() } }
-                .onChange(of: usage.estimatedBalance) { if !focused { text = shown } }
-        }
-    }
-
-    /// Recalibrates only when the figure was actually changed.
-    private func commit() {
-        if text != shown, let balance = DecimalField.parse(text), balance >= 0 { usage.calibrateBalance(balance) }
-        text = shown
-    }
 }
 
 struct HistoryView: View {

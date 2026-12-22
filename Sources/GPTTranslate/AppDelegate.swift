@@ -13,8 +13,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         _ = HistoryStore.shared
-        UsageTracker.shared.rollCycleIfNeeded()
-        Notifier.requestPermission()
 
         ClipboardWatcher.shared.start()
         hotkey.onDoubleCopy = { [weak self] baseline in self?.handleDoubleCopy(since: baseline) }
@@ -76,11 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { await Evaluator.run(models: [Models.terra.id, Models.luna.id]) }
             case "debug-eval-modes":
                 Task { await Evaluator.compareModes(model: Models.terra.id) }
-            case "debug-balance":
-                if let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-                    .first(where: { $0.name == "value" })?.value.flatMap(Double.init) {
-                    UsageTracker.shared.calibrateBalance(value)
-                }
             case "debug-type":
                 let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                     .first { $0.name == "text" }?.value ?? ""
@@ -110,16 +103,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     try? "\(decision)\n\(self?.panelController.model.debugSourceSelection() ?? "")"
                         .write(to: AppPaths.support.appendingPathComponent("debug/prefill.txt"), atomically: true, encoding: .utf8)
                 }
-            case "debug-renewal":
-                // ?day=N sets the renewal day through the setting, then records the cycle and spend.
-                if let day = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-                    .first(where: { $0.name == "day" })?.value.flatMap(Int.init) {
-                    AppSettings.shared.renewalDay = day
-                }
-                let usage = UsageTracker.shared
-                try? String(format: "cycle %@ days %d spend %.4f requests %d balance %@", usage.cycle, usage.daysIntoCycle,
-                            usage.appSpend, usage.requests, usage.estimatedBalance.map { String(format: "%.2f", $0) } ?? "nil")
-                    .write(to: AppPaths.support.appendingPathComponent("debug/renewal.txt"), atomically: true, encoding: .utf8)
             case "debug-image":
                 // ?file=<name in debug/imageset> translates that image as if it had been copied; ?paste=1 instead puts
                 // it on a private pasteboard and pastes it into the source pane (the general clipboard is untouched).
@@ -233,13 +216,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Puts the caret in a number field, then sends a real click to an empty spot of the Settings window
+    /// Puts the caret in the API key field, then sends a real click to an empty spot of the Settings window
     /// and records whether editing ended.
     private func debugClickBlankWhileEditing() {
         showSettings()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let window = self?.settingsWindow, let content = window.contentView,
-                  let field = Self.textFields(in: content).first(where: { !($0 is NSSecureTextField) && $0.isEditable }) else { return }
+                  let field = Self.textFields(in: content).first(where: \.isEditable) else { return }
             window.makeFirstResponder(field)
             let before = String(describing: type(of: window.firstResponder!))
             let point = NSPoint(x: 8, y: 8)  // bottom-left margin, outside every card

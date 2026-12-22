@@ -32,7 +32,7 @@ enum Theme {
         let size = size ?? CGFloat(AppSettings.shared.fontSize)
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         var descriptor = base.fontDescriptor
-        if AppSettings.shared.serif, let serif = descriptor.withDesign(.serif) {
+        if let serif = descriptor.withDesign(.serif) {
             descriptor = serif
         }
         // Keep CJK glyphs in PingFang rather than whatever fallback the serif face picks.

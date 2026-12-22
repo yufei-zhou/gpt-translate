@@ -17,50 +17,18 @@ final class AppSettings: ObservableObject {
 
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
     @Published var alignment: Bool { didSet { defaults.set(alignment, forKey: "alignment") } }
-    @Published var budget: Double {
-        didSet {
-            defaults.set(budget, forKey: "budget")
-            // Thresholds moved: let this month's reminder and stop notifications fire again at the new amounts.
-            defaults.removeObject(forKey: "usage.warned")
-            defaults.removeObject(forKey: "usage.stopped")
-        }
-    }
-    @Published var warnPercent: Double { didSet { defaults.set(warnPercent, forKey: "warnPercent") } }
-    @Published var stopPercent: Double { didSet { defaults.set(stopPercent, forKey: "stopPercent") } }
-    /// Day of the month the plan's API credits renew (see each credit's expiry date in the Console).
-    @Published var renewalDay: Int {
-        didSet {
-            defaults.set(renewalDay, forKey: "renewalDay")
-            UsageTracker.shared.renewalDayChanged()
-        }
-    }
-    @Published var serif: Bool { didSet { defaults.set(serif, forKey: "serif") } }
     @Published var fontSize: Double { didSet { defaults.set(fontSize, forKey: "fontSize") } }
 
     private init() {
         defaults.register(defaults: [
             "model": Models.terra.id,
             "alignment": true,
-            "budget": 100.0,
-            "warnPercent": 90.0,
-            "stopPercent": 97.0,
-            "renewalDay": 1,
-            "serif": true,
             "fontSize": 15.0,
         ])
         model = defaults.string(forKey: "model") ?? Models.terra.id
         alignment = defaults.bool(forKey: "alignment")
-        budget = defaults.double(forKey: "budget")
-        warnPercent = defaults.double(forKey: "warnPercent")
-        stopPercent = defaults.double(forKey: "stopPercent")
-        renewalDay = defaults.integer(forKey: "renewalDay")
-        serif = defaults.bool(forKey: "serif")
         fontSize = defaults.double(forKey: "fontSize")
     }
-
-    /// Dollar amounts derived from the monthly budget and the two percentages.
-    var warnAt: Double { budget * warnPercent / 100 }
-    var monthlyLimit: Double { budget * stopPercent / 100 }
 }
 
 /// The API key lives in the login keychain, never on disk in plain text.

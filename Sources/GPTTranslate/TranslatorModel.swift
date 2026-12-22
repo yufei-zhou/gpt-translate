@@ -384,10 +384,6 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
             load(entry: cached)
             return
         }
-        if let blocked = UsageTracker.shared.blockedMessage {
-            show(error: blocked, needsSettings: true)
-            return
-        }
         let cost = Translator.estimatedCost(text, model: model)
         if cost >= Self.confirmAbove, pendingConfirmation != text {
             pendingConfirmation = text
@@ -468,10 +464,6 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
     private func translateImage(_ payload: (data: Data, mediaType: String)) {
         errorMessage = nil
         errorNeedsSettings = false
-        if let blocked = UsageTracker.shared.blockedMessage {
-            show(error: blocked, needsSettings: true)
-            return
-        }
         guard let key = Keychain.apiKey, !key.isEmpty else {
             show(error: "还没有设置 OpenAI API Key。", needsSettings: true)
             return
@@ -787,7 +779,7 @@ final class TranslatorModel: NSObject, ObservableObject, NSTextViewDelegate {
             "target2[\(targetLangs[1])]: \(targetTexts[1])",
             "translating: \(isTranslating) stale: \(stale) error: \(errorMessage ?? "-")",
             "price to confirm: \(priceToConfirm ?? "-") truncated: \(truncated)",
-            "usage: \(String(format: "$%.5f", UsageTracker.shared.appSpend)) requests: \(UsageTracker.shared.requests)",
+            "usage: \(String(format: "$%.5f", UsageTracker.shared.spend)) requests: \(UsageTracker.shared.requests)",
             "alignment groups: \(alignRanges.count)",
         ]
         let texts = [sourceText] + targetTexts
