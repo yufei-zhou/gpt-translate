@@ -25,7 +25,9 @@ final class AppSettings: ObservableObject {
             "alignment": true,
             "fontSize": 15.0,
         ])
-        model = defaults.string(forKey: "model") ?? Models.terra.id
+        // A model that is no longer offered (an earlier version of one that is) moves to the current one.
+        let saved = defaults.string(forKey: "model") ?? Models.terra.id
+        model = Models.translation.contains { $0.id == saved } ? saved : Models.current(for: saved)
         alignment = defaults.bool(forKey: "alignment")
         fontSize = defaults.double(forKey: "fontSize")
     }

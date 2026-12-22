@@ -7,15 +7,20 @@ struct AIModel: Identifiable, Hashable {
 
 enum Models {
     static let terra = AIModel(id: "gpt-6.1-terra", name: "GPT-6.1 Terra")
-    static let sol = AIModel(id: "gpt-6.1-sol", name: "GPT-6.1 Sol")
+    static let sol = AIModel(id: "gpt-6.2-sol", name: "GPT-6.2 Sol")
     static let luna = AIModel(id: "gpt-6-luna", name: "GPT-6 Luna")
     static let translation = [sol, terra, luna]
     static let aligner = luna.id
 
+    /// The offered model of the same family as `id`, Terra when there is none.
+    static func current(for id: String) -> String {
+        translation.first { id.hasSuffix($0.id.split(separator: "-").last!) }?.id ?? terra.id
+    }
+
     /// USD per million tokens (input, cached input, output). Unknown models are priced like the flagship GPT-6 Astra to err on the safe side.
     static func price(for model: String) -> (input: Double, cached: Double, output: Double) {
         let table: [(String, Double, Double, Double)] = [
-            ("gpt-6.1-terra", 1, 0.05, 5), ("gpt-6.1-sol", 2, 0.10, 10),
+            ("gpt-6.1-terra", 1, 0.05, 5), ("gpt-6.2-sol", 2, 0.10, 10),
             ("gpt-6-luna", 0.10, 0.01, 0.50),
         ]
         return table.first { model.hasPrefix($0.0) }.map { ($0.1, $0.2, $0.3) } ?? (10, 1, 50)
