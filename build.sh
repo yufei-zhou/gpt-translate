@@ -12,21 +12,20 @@ SIGN_ID="${SIGN_ID:-GPT Translate Release}"
 
 swift build -c release --arch arm64 --arch x86_64
 mkdir -p build
-if [ ! -f build/AppIcon.icns ]; then
-  rm -rf build/AppIcon.iconset && mkdir -p build/AppIcon.iconset
-  swift Scripts/make_icon.swift build/icon_1024.png
-  for s in 16 32 128 256 512; do
-    sips -z $s $s build/icon_1024.png --out "build/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s*2)) $((s*2)) build/icon_1024.png --out "build/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
-  done
-  iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
+# The icon is an Icon Composer document; actool compiles it into Assets.car (what current macOS renders, with its
+# dark and tinted appearances) and an .icns for older systems.
+if [ ! -f build/icon/Assets.car ] || [ Resources/AppIcon.icon/icon.json -nt build/icon/Assets.car ]; then
+  mkdir -p build/icon
+  # actool needs absolute paths.
+  xcrun actool "$PWD/Resources/AppIcon.icon" --compile "$PWD/build/icon" --platform macosx \
+    --minimum-deployment-target 14.0 --app-icon AppIcon --output-partial-info-plist "$PWD/build/icon/partial.plist" >/dev/null
 fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/out/Products/Release/GPTTranslate "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
-cp build/AppIcon.icns "$APP/Contents/Resources/"
+cp build/icon/AppIcon.icns build/icon/Assets.car "$APP/Contents/Resources/"
 # The certificate is self-signed, so it isn't "valid" for find-identity -v; look for it among all identities.
 if security find-identity -p codesigning | grep -q "\"$SIGN_ID\""; then
   codesign --force --sign "$SIGN_ID" --identifier "$BUNDLE_ID" "$APP"

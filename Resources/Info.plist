@@ -8,6 +8,8 @@
 	<string>GPTTranslate</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.yufei-zhou.GPTTranslate</string>
 	<key>CFBundleName</key>

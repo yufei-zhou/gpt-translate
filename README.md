@@ -34,4 +34,4 @@ pkill -x GPTTranslate; rm -rf "/Applications/GPT Translate.app"
 ./build.sh
 ```
 
-Requires the Xcode command-line tools. `./release.sh X.Y.Z "notes"` publishes a signed release.
+Requires Xcode (its `actool` compiles the icon). `./release.sh X.Y.Z "notes"` publishes a signed release.
